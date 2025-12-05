@@ -1,0 +1,33 @@
+---
+# Post-installation tasks
+
+- name: Set up shell environment for RKE2
+  blockinfile:
+    path: /home/rocky/.bashrc
+    block: |
+      # RKE2 environment
+      export PATH=$PATH:/var/lib/rancher/rke2/bin
+      export KUBECONFIG=/home/rocky/.kube/config
+      alias k=kubectl
+    marker: "# {mark} ANSIBLE MANAGED BLOCK - RKE2"
+    create: true
+    owner: rocky
+    group: rocky
+  when: "'masters' in group_names"
+
+- name: Configure crictl
+  copy:
+    dest: /etc/crictl.yaml
+    content: |
+      runtime-endpoint: unix:///run/k3s/containerd/containerd.sock
+      image-endpoint: unix:///run/k3s/containerd/containerd.sock
+      timeout: 10
+    mode: '0644'
+
+- name: Display cluster information
+  debug:
+    msg:
+      - "RKE2 installation completed!"
+      - "Node: {{ inventory_hostname }}"
+      - "Role: {{ 'Master' if 'masters' in group_names else 'Worker' }}"
+      - "Version: {{ rke2_version }}"

@@ -1,0 +1,13 @@
+---
+# RKE2 Installation Main Tasks
+
+- name: Include server tasks
+  include_tasks: server.yaml
+  when: "'masters' in group_names"
+
+- name: Include agent tasks
+  include_tasks: agent.yaml
+  when: "'workers' in group_names"
+
+- name: Include post-install tasks
+  include_tasks: post-install.yaml

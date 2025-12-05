@@ -1,0 +1,35 @@
+# RKE2 Cluster Configuration
+
+cluster:
+  name: "rke2-cluster"
+  version: "v1.34.2+rke2r1"  # Latest Kubernetes 1.34.2
+
+  # Network Configuration
+  network:
+    plugin: "cilium"  # cilium (default), calico, or canal
+    service_cidr: "10.43.0.0/16"
+    cluster_cidr: "10.42.0.0/16"
+    cluster_dns: "10.43.0.10"
+
+  # Security
+  tls_san:
+    - "k8s-master01"
+    - "192.168.64.10"
+
+  # Feature Gates
+  disable:
+    - rke2-ingress-nginx  # Disable default ingress if needed
+
+# Master Node Configuration
+master:
+  node_taint: []  # Allow workloads on master if needed
+
+# Worker Node Configuration
+worker:
+  node_labels: {}
+
+# Additional RKE2 Server Arguments
+server_args: []
+
+# Additional RKE2 Agent Arguments
+agent_args: []

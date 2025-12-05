@@ -1,0 +1,33 @@
+# UTM VM Configuration for RKE2 Kubernetes Cluster
+# Rocky Linux 9.7
+
+vms:
+  - name: k8s-master01
+    role: master
+    cpu: 4
+    memory: 8192 # MB
+    disk: 100 # GB
+    ip: 192.168.64.10
+  - name: k8s-worker01
+    role: worker
+    cpu: 4
+    memory: 8192 # MB
+    disk: 100 # GB
+    ip: 192.168.64.11
+# Network Configuration
+network:
+  subnet: "192.168.64.0/24"
+  gateway: "192.168.64.1"
+  dns:
+    - "8.8.8.8"
+    - "8.8.4.4"
+# OS Configuration
+os:
+  name: "Rocky Linux"
+  version: "9.7"
+  arch: "aarch64" # for Apple Silicon, use x86_64 for Intel
+  iso_path: "/Users/a80110119/Documents/workplace_dev/work_for_bdp/new_datalab/k8s-cluster/infra/iso/Rocky-9.7-x86_64-minimal.iso" # Will be set by download script
+# SSH Configuration
+ssh:
+  user: "rocky"
+  key_path: "~/.ssh/id_rsa"

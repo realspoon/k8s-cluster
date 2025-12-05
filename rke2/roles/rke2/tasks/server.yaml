@@ -1,0 +1,164 @@
+---
+# RKE2 Server (Master) Installation Tasks
+
+- name: Check if RKE2 server is already installed
+  stat:
+    path: /usr/local/bin/rke2
+  register: rke2_binary
+
+- name: Check installed RKE2 version
+  command: /usr/local/bin/rke2 --version
+  register: rke2_installed_version
+  changed_when: false
+  failed_when: false
+  when: rke2_binary.stat.exists
+
+- name: Set installation required flag
+  set_fact:
+    rke2_install_required: >-
+      {{ not rke2_binary.stat.exists or
+         rke2_version not in rke2_installed_version.stdout }}
+
+- name: Download RKE2 installation script
+  get_url:
+    url: https://get.rke2.io
+    dest: /tmp/rke2-install.sh
+    mode: '0755'
+  when: rke2_install_required
+
+- name: Install RKE2 server
+  shell: |
+    INSTALL_RKE2_VERSION="{{ rke2_version }}" \
+    INSTALL_RKE2_TYPE="server" \
+    INSTALL_RKE2_CHANNEL="{{ rke2_channel }}" \
+    sh /tmp/rke2-install.sh
+  args:
+    executable: /bin/bash
+  when: rke2_install_required
+  environment:
+    INSTALL_RKE2_VERSION: "{{ rke2_version }}"
+    INSTALL_RKE2_TYPE: "server"
+    INSTALL_RKE2_CHANNEL: "{{ rke2_channel }}"
+
+- name: Create RKE2 config directory
+  file:
+    path: "{{ rke2_config_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Check if this is the first master
+  set_fact:
+    is_first_master: "{{ inventory_hostname == groups['masters'][0] }}"
+
+- name: Generate RKE2 server configuration (first master)
+  template:
+    src: server-config-first.yaml.j2
+    dest: "{{ rke2_config_dir }}/config.yaml"
+    mode: '0600'
+  when: is_first_master
+  notify: restart rke2-server
+
+- name: Generate RKE2 server configuration (additional masters)
+  template:
+    src: server-config-join.yaml.j2
+    dest: "{{ rke2_config_dir }}/config.yaml"
+    mode: '0600'
+  when: not is_first_master
+  notify: restart rke2-server
+
+- name: Enable and start RKE2 server service
+  systemd:
+    name: rke2-server
+    enabled: "{{ rke2_service_enabled }}"
+    state: "{{ rke2_service_state }}"
+  when: is_first_master
+
+- name: Wait for RKE2 server to be ready (first master)
+  wait_for:
+    path: /var/lib/rancher/rke2/server/node-token
+    timeout: 300
+  when: is_first_master
+
+- name: Read node token from first master
+  slurp:
+    src: /var/lib/rancher/rke2/server/node-token
+  register: rke2_node_token_content
+  when: is_first_master
+  run_once: true
+
+- name: Set node token fact
+  set_fact:
+    rke2_token: "{{ rke2_node_token_content.content | b64decode | trim }}"
+  when: is_first_master
+  run_once: true
+  delegate_to: "{{ groups['masters'][0] }}"
+  delegate_facts: true
+
+- name: Fetch token to controller for distribution
+  set_fact:
+    cluster_token: "{{ hostvars[groups['masters'][0]]['rke2_token'] }}"
+  when: not is_first_master
+
+- name: Start additional master nodes
+  systemd:
+    name: rke2-server
+    enabled: "{{ rke2_service_enabled }}"
+    state: "{{ rke2_service_state }}"
+  when: not is_first_master
+
+- name: Wait for RKE2 server to be ready (additional masters)
+  wait_for:
+    path: /var/lib/rancher/rke2/server/node-token
+    timeout: 300
+  when: not is_first_master
+
+- name: Create kubectl symlink
+  file:
+    src: /var/lib/rancher/rke2/bin/kubectl
+    dest: /usr/local/bin/kubectl
+    state: link
+  when: rke2_install_kubectl_symlink
+
+- name: Create crictl symlink
+  file:
+    src: /var/lib/rancher/rke2/bin/crictl
+    dest: /usr/local/bin/crictl
+    state: link
+  when: rke2_install_crictl_symlink
+
+- name: Set up kubeconfig for rocky user
+  block:
+    - name: Create .kube directory
+      file:
+        path: /home/rocky/.kube
+        state: directory
+        owner: rocky
+        group: rocky
+        mode: '0755'
+
+    - name: Copy kubeconfig to rocky user
+      copy:
+        src: /etc/rancher/rke2/rke2.yaml
+        dest: /home/rocky/.kube/config
+        owner: rocky
+        group: rocky
+        mode: '0600'
+        remote_src: true
+
+    - name: Update kubeconfig server address
+      replace:
+        path: /home/rocky/.kube/config
+        regexp: '127.0.0.1'
+        replace: "{{ ansible_host }}"
+  when: is_first_master
+
+- name: Wait for all nodes to be ready
+  shell: |
+    export KUBECONFIG=/etc/rancher/rke2/rke2.yaml
+    /var/lib/rancher/rke2/bin/kubectl get nodes | grep -v 'NotReady' || true
+  register: nodes_status
+  until: nodes_status.rc == 0
+  retries: 30
+  delay: 10
+  changed_when: false
+  when: is_first_master

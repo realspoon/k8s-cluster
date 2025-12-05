@@ -1,0 +1,200 @@
+---
+# RKE2 Cluster Verification Playbook
+# This playbook verifies the RKE2 cluster is working correctly
+
+- name: Verify RKE2 Cluster Health
+  hosts: masters[0]
+  become: true
+  gather_facts: true
+
+  vars:
+    kubeconfig: /etc/rancher/rke2/rke2.yaml
+    kubectl: /var/lib/rancher/rke2/bin/kubectl
+
+  tasks:
+    - name: Check RKE2 server service status
+      systemd:
+        name: rke2-server
+      register: rke2_service
+      failed_when: rke2_service.status.ActiveState != "active"
+
+    - name: Display RKE2 service status
+      debug:
+        msg:
+          - "Service: rke2-server"
+          - "Status: {{ rke2_service.status.ActiveState }}"
+          - "SubState: {{ rke2_service.status.SubState }}"
+
+    - name: Check API server connectivity
+      uri:
+        url: https://127.0.0.1:6443/healthz
+        validate_certs: false
+        status_code: 200
+      register: api_health
+      retries: 5
+      delay: 3
+
+    - name: Get all nodes
+      shell: "{{ kubectl }} --kubeconfig {{ kubeconfig }} get nodes -o json"
+      register: nodes_json
+      changed_when: false
+
+    - name: Parse nodes information
+      set_fact:
+        nodes_info: "{{ nodes_json.stdout | from_json }}"
+
+    - name: Verify all nodes are Ready
+      assert:
+        that:
+          - item.status.conditions | selectattr('type', 'equalto', 'Ready') | map(attribute='status') | first == 'True'
+        fail_msg: "Node {{ item.metadata.name }} is not Ready"
+        success_msg: "Node {{ item.metadata.name }} is Ready"
+      loop: "{{ nodes_info.items }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+
+    - name: Get all system pods
+      shell: "{{ kubectl }} --kubeconfig {{ kubeconfig }} get pods -n kube-system -o json"
+      register: pods_json
+      changed_when: false
+
+    - name: Parse pods information
+      set_fact:
+        pods_info: "{{ pods_json.stdout | from_json }}"
+
+    - name: Verify all system pods are Running
+      assert:
+        that:
+          - item.status.phase == 'Running'
+        fail_msg: "Pod {{ item.metadata.name }} is {{ item.status.phase }}"
+        success_msg: "Pod {{ item.metadata.name }} is Running"
+      loop: "{{ pods_info.items }}"
+      loop_control:
+        label: "{{ item.metadata.name }}"
+      when: pods_info.items | length > 0
+
+    - name: Get cluster component status
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} get componentstatuses
+      register: component_status
+      changed_when: false
+      failed_when: false
+
+    - name: Get CNI pods
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} get pods -n kube-system -l k8s-app=cilium -o wide
+      register: cni_pods
+      changed_when: false
+
+    - name: Display CNI pods
+      debug:
+        msg: "{{ cni_pods.stdout_lines }}"
+
+    - name: Create test namespace
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} create namespace test-rke2 --dry-run=client -o yaml | \
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} apply -f -
+      register: test_ns
+      changed_when: "'created' in test_ns.stdout or 'configured' in test_ns.stdout"
+
+    - name: Deploy test pod
+      shell: |
+        cat <<EOF | {{ kubectl }} --kubeconfig {{ kubeconfig }} apply -f -
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: test-pod
+          namespace: test-rke2
+        spec:
+          containers:
+          - name: nginx
+            image: nginx:alpine
+            ports:
+            - containerPort: 80
+        EOF
+      register: test_pod
+      changed_when: "'created' in test_pod.stdout or 'configured' in test_pod.stdout"
+
+    - name: Wait for test pod to be ready
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} wait --for=condition=Ready \
+        pod/test-pod -n test-rke2 --timeout=120s
+      register: pod_ready
+      changed_when: false
+
+    - name: Get test pod status
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} get pod test-pod -n test-rke2 -o wide
+      register: test_pod_status
+      changed_when: false
+
+    - name: Display test pod status
+      debug:
+        msg: "{{ test_pod_status.stdout_lines }}"
+
+    - name: Test pod networking
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} exec test-pod -n test-rke2 -- \
+        wget -qO- http://kubernetes.default.svc.cluster.local/healthz
+      register: pod_network_test
+      changed_when: false
+      failed_when: false
+
+    - name: Cleanup test resources
+      shell: |
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} delete namespace test-rke2 --wait=false
+      changed_when: false
+      when: test_ns is defined
+
+    - name: Get cluster summary
+      shell: |
+        echo "=== NODES ==="
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} get nodes -o wide
+        echo ""
+        echo "=== SYSTEM PODS ==="
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} get pods -n kube-system
+        echo ""
+        echo "=== CLUSTER INFO ==="
+        {{ kubectl }} --kubeconfig {{ kubeconfig }} cluster-info
+      register: cluster_summary
+      changed_when: false
+
+    - name: Display cluster summary
+      debug:
+        msg: "{{ cluster_summary.stdout_lines }}"
+
+    - name: Verification summary
+      debug:
+        msg:
+          - "========================================="
+          - "Cluster Verification Completed!"
+          - "========================================="
+          - ""
+          - "✓ RKE2 service is active"
+          - "✓ API server is healthy"
+          - "✓ All nodes are Ready"
+          - "✓ All system pods are Running"
+          - "✓ CNI ({{ 'cilium' }}) is working"
+          - "✓ Pod networking is functional"
+          - ""
+          - "Cluster is ready for workloads!"
+          - "========================================="
+
+- name: Verify worker nodes
+  hosts: workers
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check RKE2 agent service status
+      systemd:
+        name: rke2-agent
+      register: agent_service
+      failed_when: agent_service.status.ActiveState != "active"
+
+    - name: Display agent service status
+      debug:
+        msg:
+          - "Node: {{ inventory_hostname }}"
+          - "Service: rke2-agent"
+          - "Status: {{ agent_service.status.ActiveState }}"

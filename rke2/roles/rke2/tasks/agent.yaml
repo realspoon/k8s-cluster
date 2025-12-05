@@ -1,0 +1,76 @@
+---
+# RKE2 Agent (Worker) Installation Tasks
+
+- name: Check if RKE2 agent is already installed
+  stat:
+    path: /usr/local/bin/rke2
+  register: rke2_binary
+
+- name: Check installed RKE2 version
+  command: /usr/local/bin/rke2 --version
+  register: rke2_installed_version
+  changed_when: false
+  failed_when: false
+  when: rke2_binary.stat.exists
+
+- name: Set installation required flag
+  set_fact:
+    rke2_install_required: >-
+      {{ not rke2_binary.stat.exists or
+         rke2_version not in rke2_installed_version.stdout }}
+
+- name: Download RKE2 installation script
+  get_url:
+    url: https://get.rke2.io
+    dest: /tmp/rke2-install.sh
+    mode: '0755'
+  when: rke2_install_required
+
+- name: Install RKE2 agent
+  shell: |
+    INSTALL_RKE2_VERSION="{{ rke2_version }}" \
+    INSTALL_RKE2_TYPE="agent" \
+    INSTALL_RKE2_CHANNEL="{{ rke2_channel }}" \
+    sh /tmp/rke2-install.sh
+  args:
+    executable: /bin/bash
+  when: rke2_install_required
+  environment:
+    INSTALL_RKE2_VERSION: "{{ rke2_version }}"
+    INSTALL_RKE2_TYPE: "agent"
+    INSTALL_RKE2_CHANNEL: "{{ rke2_channel }}"
+
+- name: Create RKE2 config directory
+  file:
+    path: "{{ rke2_config_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Get cluster token from first master
+  set_fact:
+    cluster_token: "{{ hostvars[groups['masters'][0]]['rke2_token'] }}"
+
+- name: Generate RKE2 agent configuration
+  template:
+    src: agent-config.yaml.j2
+    dest: "{{ rke2_config_dir }}/config.yaml"
+    mode: '0600'
+  notify: restart rke2-agent
+
+- name: Enable and start RKE2 agent service
+  systemd:
+    name: rke2-agent
+    enabled: "{{ rke2_service_enabled }}"
+    state: "{{ rke2_service_state }}"
+
+- name: Wait for RKE2 agent to be ready
+  wait_for:
+    path: /var/lib/rancher/rke2/agent/kubelet.kubeconfig
+    timeout: 300
+
+- name: Create crictl symlink
+  file:
+    src: /var/lib/rancher/rke2/bin/crictl
+    dest: /usr/local/bin/crictl
+    state: link
+  when: rke2_install_crictl_symlink

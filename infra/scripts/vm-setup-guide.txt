@@ -1,0 +1,112 @@
+[0;32m[INFO][0m UTM is installed
+[0;32m[INFO][0m Using ISO: /Users/a80110119/Documents/workplace_dev/work_for_bdp/new_datalab/k8s-cluster/infra/iso/Rocky-9.4-x86_64-minimal.iso
+
+\033[0;34m═══════════════════════════════════════════════════════════\033[0m
+\033[0;32m  UTM VM Creation Guide\033[0m
+\033[0;34m═══════════════════════════════════════════════════════════\033[0m
+
+\033[1;33mNote:\033[0m UTM doesn't provide full CLI support for VM creation.
+This script will guide you through creating VMs manually.
+
+\033[0;34mConfiguration:\033[0m
+  Master Node: k8s-master01
+  - CPU: 4 cores
+  - Memory: 8192 MB
+  - Disk: 100 GB
+  - IP: 192.168.64.10
+
+  Worker Node: k8s-worker01
+  - CPU: 4 cores
+  - Memory: 8192 MB
+  - Disk: 100 GB
+  - IP: 192.168.64.11
+
+\033[0;34m═══════════════════════════════════════════════════════════\033[0m
+
+
+\033[0;32mVM Creation Steps:\033[0m
+
+\033[0;34m1. Create Master Node (k8s-master01):\033[0m
+
+   a) Open UTM application
+   b) Click "Create a New Virtual Machine"
+   c) Select "Virtualize" (for Apple Silicon) or "Emulate" (for Intel)
+   d) Select "Linux"
+   e) Configure VM:
+      - Name: k8s-master01
+      - CPU Cores: 4
+      - Memory: 8192 MB
+      - Boot ISO: /Users/a80110119/Documents/workplace_dev/work_for_bdp/new_datalab/k8s-cluster/infra/iso/Rocky-9.4-x86_64-minimal.iso
+      - Storage: 100 GB
+   f) Network:
+      - Mode: Bridged (Advanced) or Shared
+      - Note the network interface for later configuration
+   g) Click "Save"
+
+\033[0;34m2. Create Worker Node (k8s-worker01):\033[0m
+
+   Repeat the same steps with:
+      - Name: k8s-worker01
+      - CPU Cores: 4
+      - Memory: 8192 MB
+      - Boot ISO: /Users/a80110119/Documents/workplace_dev/work_for_bdp/new_datalab/k8s-cluster/infra/iso/Rocky-9.4-x86_64-minimal.iso
+      - Storage: 100 GB
+
+\033[0;34m3. Install Rocky Linux on both VMs:\033[0m
+
+   a) Start the VM
+   b) Follow Rocky Linux installation:
+      - Select "Install Rocky Linux 9.4"
+      - Language: English
+      - Installation Destination: Select disk, Automatic partitioning
+      - Network & Hostname:
+        * Enable network interface
+        * Set hostname (e.g., k8s-master01)
+        * Configure static IP:
+          - Master: 192.168.64.10
+          - Worker: 192.168.64.11
+          - Netmask: 255.255.255.0
+          - Gateway: 192.168.64.1
+          - DNS: 8.8.8.8
+      - Software Selection: Minimal Install
+      - Root Password: Set a strong password
+      - User Creation: Create user "rocky" with sudo privileges
+   c) Begin Installation
+   d) Reboot after installation
+
+\033[0;34m4. Post-Installation Setup:\033[0m
+
+   Run on each VM after first boot:
+
+   \033[1;33m# Enable SSH\033[0m
+   sudo systemctl enable --now sshd
+
+   \033[1;33m# Update system\033[0m
+   sudo dnf update -y
+
+   \033[1;33m# Install required packages\033[0m
+   sudo dnf install -y curl wget tar gzip
+
+   \033[1;33m# Setup SSH key\033[0m
+   # Copy your SSH public key to the VM
+   ssh-copy-id rocky@192.168.64.10
+   ssh-copy-id rocky@192.168.64.11
+
+\033[0;34m5. Verify VMs:\033[0m
+
+   Test SSH connection:
+   \033[1;33mssh rocky@192.168.64.10\033[0m
+   \033[1;33mssh rocky@192.168.64.11\033[0m
+
+\033[0;34m═══════════════════════════════════════════════════════════\033[0m
+
+\033[0;32mNext Steps:\033[0m
+After VMs are created and accessible via SSH, run:
+  \033[1;33m./02-prepare-nodes.sh\033[0m
+
+This will prepare the nodes for RKE2 installation.
+
+\033[0;34m═══════════════════════════════════════════════════════════\033[0m
+
+[0;32m[INFO][0m Checklist saved to: /Users/a80110119/Documents/workplace_dev/work_for_bdp/new_datalab/k8s-cluster/infra/vm-creation-checklist.txt
+[0;32m[INFO][0m VM creation guide completed!
